@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>MewZiqq</title>
+  <meta name="theme-color" content="#f6ecff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="MewZiqq">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Fond rose / violet animé -->
+  <div class="bg" aria-hidden="true">
+    <span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span>
+  </div>
+
+  <main id="view" class="view"></main>
+
+  <!-- Mini-lecteur -->
+  <div id="mini" class="mini glass hidden" role="button" aria-label="Ouvrir le lecteur">
+    <img id="mini-art" class="mini-art" alt="">
+    <div class="mini-info">
+      <div id="mini-title" class="mini-title"></div>
+      <div id="mini-artist" class="mini-artist"></div>
+    </div>
+    <button id="mini-play" class="icon-btn" aria-label="Lecture / pause"></button>
+    <button id="mini-next" class="icon-btn" aria-label="Suivant"></button>
+    <div class="mini-progress"><span id="mini-bar"></span></div>
+  </div>
+
+  <!-- Barre d'onglets -->
+  <nav class="tabbar glass" id="tabbar">
+    <button data-tab="home" class="tab active"><i data-icon="home"></i><span>Accueil</span></button>
+    <button data-tab="search" class="tab"><i data-icon="search"></i><span>Recherche</span></button>
+    <button data-tab="account" class="tab"><i data-icon="user"></i><span>Compte</span></button>
+  </nav>
+
+  <!-- Écran de lecture -->
+  <section id="player" class="player" aria-hidden="true">
+    <div class="player-backdrop">
+      <img id="backdrop-img" alt="">
+      <div class="player-tint"></div>
+    </div>
+    <div class="player-inner">
+      <div class="player-top">
+        <button id="player-close" class="icon-btn glass round" aria-label="Fermer"><i data-icon="down"></i></button>
+        <div class="player-label">En lecture</div>
+        <button id="player-queue" class="icon-btn glass round" aria-label="File d'attente"><i data-icon="queue"></i></button>
+      </div>
+
+      <div class="art-wrap" id="art-wrap">
+        <div id="yt-holder" class="yt-holder"><div id="yt-player"></div></div>
+        <img id="art" class="art" alt="">
+      </div>
+
+      <div class="track-info">
+        <div class="track-text">
+          <div id="p-title" class="p-title">Rien en lecture</div>
+          <div id="p-artist" class="p-artist">Choisis un son</div>
+        </div>
+        <button id="p-add" class="icon-btn glass round" aria-label="Ajouter à une playlist"><i data-icon="plus"></i></button>
+      </div>
+
+      <div class="progress glass">
+        <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position">
+        <div class="times"><span id="t-cur">0:00</span><span id="t-dur">0:00</span></div>
+      </div>
+
+      <div class="controls glass">
+        <button id="c-shuffle" class="icon-btn" aria-label="Aléatoire"><i data-icon="shuffle"></i></button>
+        <button id="c-prev" class="icon-btn big" aria-label="Précédent"><i data-icon="prev"></i></button>
+        <button id="c-play" class="play-btn" aria-label="Lecture / pause"></button>
+        <button id="c-next" class="icon-btn big" aria-label="Suivant"><i data-icon="next"></i></button>
+        <button id="c-repeat" class="icon-btn" aria-label="Répéter"><i data-icon="repeat"></i></button>
+      </div>
+
+      <div class="player-extra">
+        <button id="c-video" class="chip glass"><i data-icon="video"></i><span>Clip</span></button>
+        <button id="c-yt" class="chip glass"><i data-icon="yt"></i><span>YouTube</span></button>
+      </div>
+    </div>
+  </section>
+
+  <div id="sheet-root"></div>
+  <div id="toast" class="toast glass"></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
