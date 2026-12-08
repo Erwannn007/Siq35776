@@ -172,6 +172,100 @@ async function loadYtItems(plId, force) {
   return tracks;
 }
 
+/* ───────── Serveur audio perso (lecture en arrière-plan) ─────────
+   Sur iPhone, iOS coupe toute VIDÉO (donc le lecteur YouTube) quand l'appli
+   passe en arrière-plan. Un élément AUDIO, lui, continue de jouer.
+   Si un serveur audio est configuré, MewZiqq lit donc le son via <audio>,
+   et le lecteur YouTube ne sert plus qu'au bouton « Clip » (muet). */
+const AKEY = "mewziqq:audio";
+function audioCfg() {
+  let c = {}; try { c = JSON.parse(localStorage.getItem(AKEY)) || {}; } catch {}
+  return { url: String(c.url ?? CFG.audioServer ?? "").trim().replace(/\/+$/, ""), key: String(c.key ?? CFG.audioKey ?? "") };
+}
+const audioOn = () => !!audioCfg().url;
+const srv = (path, id, extra = "") => { const c = audioCfg(); return `${c.url}/${path}/${id}${path === "audio" ? ".m4a" : ""}?k=${encodeURIComponent(c.key)}${extra}`; };
+
+let engine = audioOn() ? "audio" : "yt";   // moteur du titre en cours
+const A = new Audio();
+A.preload = "auto"; A.setAttribute("playsinline", ""); A.setAttribute("webkit-playsinline", "");
+A.style.display = "none"; document.body.appendChild(A);
+let pendingSeek = 0, loadingT = null, audioFails = 0, wantPlay = false;
+const isAudio = () => engine === "audio";
+A.addEventListener("playing", () => { if (!isAudio()) return; clearTimeout(loadingT); audioFails = 0; setPlaying(true); });
+A.addEventListener("play", () => isAudio() && setPlaying(true));
+A.addEventListener("pause", () => isAudio() && !A.ended && setPlaying(false));
+A.addEventListener("ended", () => isAudio() && onEnded());
+A.addEventListener("timeupdate", () => isAudio() && updateProgress());
+A.addEventListener("loadedmetadata", () => {
+  if (!isAudio()) return;
+  if (pendingSeek) { try { A.currentTime = pendingSeek; } catch {} pendingSeek = 0; }
+  updateProgress();
+});
+A.addEventListener("error", async () => {
+  if (!isAudio() || !A.getAttribute("src")) return;
+  clearTimeout(loadingT);
+  const t = current(); if (!t) return;
+  let why = "";
+  try { const r = await fetch(srv("prepare", t.id, "&wait=1")); if (!r.ok) why = (await r.json()).error || ""; }
+  catch { why = "serveur audio injoignable"; }
+  if (current()?.id !== t.id) return;
+  audioFails++;
+  if (document.visibilityState === "visible") {
+    // On repasse par YouTube pour ce titre (marche tant que l'appli est ouverte)
+    if (wantPlay) toast(`Son indisponible${why ? " (" + why.slice(0, 60) + ")" : ""} · lecture via YouTube`);
+    loadTrack(t, wantPlay, pendingSeek || A.currentTime || 0, true);
+  } else if (audioFails < 4) { next(true); }
+  else { setPlaying(false); }
+});
+
+/* Une seule interface, quel que soit le moteur */
+const P = {
+  ready: () => isAudio() || ytReady,
+  isPlaying: () => isAudio() ? !A.paused && !A.ended : playing,
+  play() {
+    wantPlay = true;
+    if (isAudio()) { const p = A.play(); p?.catch?.(e => { if (e.name !== "AbortError") setPlaying(false); }); }
+    else YTP?.playVideo();
+  },
+  pause() { wantPlay = false; isAudio() ? A.pause() : YTP?.pauseVideo(); },
+  seek(s) {
+    if (isAudio()) { try { A.currentTime = s; } catch {} if (videoMode && ytReady) YTP.seekTo(s, true); }
+    else YTP?.seekTo(s, true);
+  },
+  cur: () => isAudio() ? A.currentTime || 0 : YTP?.getCurrentTime?.() || 0,
+  dur: () => isAudio() ? (isFinite(A.duration) ? A.duration : 0) : YTP?.getDuration?.() || 0,
+};
+
+/* Prépare les prochains titres sur le serveur : l'enchaînement est instantané,
+   même écran verrouillé */
+function prepareAhead() {
+  if (!isAudio()) return;
+  for (let k = 1; k <= 2; k++) {
+    const t = S.queue[S.index + k] || (S.repeat === "all" ? S.queue[S.index + k - S.queue.length] : null);
+    if (t) fetch(srv("prepare", t.id)).catch(() => {});
+  }
+}
+/* Titre d'un lien collé : demandé au serveur */
+function fetchMeta(t) {
+  fetch(srv("prepare", t.id, "&wait=1")).then(r => r.json()).then(j => {
+    if (!j.meta?.title || !t.pending) return;
+    Object.assign(t, makeTrack(t.id, j.meta.title, j.meta.artist)); delete t.pending;
+    save(); if (current()?.id === t.id) updateNowPlaying();
+  }).catch(() => {});
+}
+
+/* Le clip (muet) suit le son quand le moteur audio est actif */
+function syncClip(load = false) {
+  if (!isAudio() || !ytReady) return;
+  if (!videoMode) { if (load) YTP.stopVideo?.(); else YTP.pauseVideo?.(); return; }
+  YTP.mute();
+  const t = current(); if (!t) return;
+  if (load || YTP.getVideoData?.()?.video_id !== t.id) YTP.loadVideoById({ videoId: t.id, startSeconds: A.currentTime || 0 });
+  else { YTP.seekTo(A.currentTime || 0, true); }
+  if (A.paused) setTimeout(() => YTP.pauseVideo(), 400); else YTP.playVideo();
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && videoMode) syncClip(); });
+
 /* ───────── Lecteur YouTube ───────── */
 let YTP = null, ytReady = false, pendingLoad = null, playing = false, tick = null, videoMode = false;
 window.onYouTubeIframeAPIReady = () => {
@@ -182,9 +276,10 @@ window.onYouTubeIframeAPIReady = () => {
       onReady: () => {
         ytReady = true;
         if (pendingLoad) { const p = pendingLoad; pendingLoad = null; p(); }
-        else if (current()) YTP.cueVideoById({ videoId: current().id, startSeconds: S.pos || 0 });
+        if (isAudio() && videoMode) syncClip(true);
       },
       onStateChange: e => {
+        if (isAudio()) return;           // en mode audio, la vidéo n'est qu'une illustration
         const st = e.data;
         if (st === YT.PlayerState.PLAYING) setPlaying(true);
         else if (st === YT.PlayerState.PAUSED || st === YT.PlayerState.CUED) setPlaying(false);
@@ -192,6 +287,7 @@ window.onYouTubeIframeAPIReady = () => {
         if (st === YT.PlayerState.PLAYING) fillMetaFromPlayer();
       },
       onError: e => {
+        if (isAudio()) return;
         const t = current();
         toast(e.data === 101 || e.data === 150 ? `« ${t?.title || "Ce titre"} » ne peut être lu que sur YouTube` : "Lecture impossible, on passe au suivant");
         setTimeout(() => next(true), 900);
@@ -217,23 +313,52 @@ function setPlaying(v) {
   $("#art-wrap").classList.toggle("paused", !v);
   $$(".row.playing").forEach(r => r.classList.toggle("paused", !v));
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = v ? "playing" : "paused";
+  if (isAudio() && videoMode && ytReady && document.visibilityState === "visible") v ? YTP.playVideo() : YTP.pauseVideo();
   clearInterval(tick);
-  if (v) tick = setInterval(updateProgress, 500);
+  if (v && !isAudio()) tick = setInterval(updateProgress, 500);
   updateProgress();
 }
 
-let seeking = false;
+let seeking = false, lastPosState = 0;
 function updateProgress() {
-  if (!ytReady || seeking) return;
-  const cur = YTP.getCurrentTime?.() || 0, dur = YTP.getDuration?.() || 0;
+  if (!P.ready() || seeking) return;
+  const cur = P.cur(), dur = P.dur();
   const p = dur ? cur / dur : 0;
   const seek = $("#seek");
   seek.value = Math.round(p * 1000); seek.style.setProperty("--p", p * 100 + "%");
   $("#t-cur").textContent = fmt(cur); $("#t-dur").textContent = fmt(dur);
   $("#mini-bar").style.width = p * 100 + "%";
   if (playing) { S.pos = cur; save(); }
-  if ("mediaSession" in navigator && dur && navigator.mediaSession.setPositionState) {
+  if ("mediaSession" in navigator && dur && navigator.mediaSession.setPositionState && Date.now() - lastPosState > 900) {
+    lastPosState = Date.now();
     try { navigator.mediaSession.setPositionState({ duration: dur, position: Math.min(cur, dur), playbackRate: 1 }); } catch {}
+  }
+}
+
+/* Charge un titre dans le bon moteur. forceYT : secours via YouTube */
+function loadTrack(t, autoplay, start = 0, forceYT = false) {
+  clearTimeout(loadingT);
+  wantPlay = autoplay;
+  if (audioOn() && !forceYT) {
+    if (!isAudio() && ytReady) YTP.stopVideo?.();
+    engine = "audio";
+    pendingSeek = start;
+    A.src = srv("audio", t.id);
+    if (autoplay) {
+      P.play();
+      loadingT = setTimeout(() => { if (A.paused || A.readyState < 3) toast("Préparation du son…"); }, 1500);
+    }
+    syncClip(true);
+    prepareAhead();
+    if (t.pending) fetchMeta(t);
+  } else {
+    if (isAudio()) { engine = "yt"; A.pause(); A.removeAttribute("src"); A.load(); }
+    engine = "yt";
+    const go = () => {
+      YTP.unMute?.();
+      autoplay ? YTP.loadVideoById({ videoId: t.id, startSeconds: start }) : YTP.cueVideoById({ videoId: t.id, startSeconds: start });
+    };
+    if (ytReady) go(); else { pendingLoad = go; if (autoplay) toast("Chargement du lecteur…"); }
   }
 }
 
@@ -241,8 +366,7 @@ function loadIndex(i, autoplay = true) {
   if (i < 0 || i >= S.queue.length) return;
   S.index = i; S.pos = 0; save();
   const t = current();
-  const go = () => autoplay ? YTP.loadVideoById(t.id) : YTP.cueVideoById(t.id);
-  if (ytReady) go(); else { pendingLoad = go; if (autoplay) toast("Chargement du lecteur…"); }
+  loadTrack(t, autoplay);
   S.recent = [t, ...S.recent.filter(r => r.id !== t.id)].slice(0, 20);
   updateNowPlaying();
 }
@@ -269,8 +393,8 @@ function shuffled(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { c
 
 function togglePlay() {
   if (!current()) { toast("Choisis un son à écouter 🎧"); return; }
-  if (!ytReady) { toast("Le lecteur charge encore…"); return; }
-  if (playing) YTP.pauseVideo(); else YTP.playVideo();
+  if (!P.ready()) { toast("Le lecteur charge encore…"); return; }
+  if (P.isPlaying()) P.pause(); else P.play();
 }
 function next(auto = false) {
   if (!S.queue.length) return;
@@ -280,11 +404,11 @@ function next(auto = false) {
 }
 function prev() {
   if (!S.queue.length) return;
-  if ((YTP?.getCurrentTime?.() || 0) > 4 || S.index === 0) { YTP.seekTo(0, true); YTP.playVideo(); }
+  if (P.cur() > 4 || S.index === 0) { P.seek(0); P.play(); }
   else loadIndex(S.index - 1);
 }
 function onEnded() {
-  if (S.repeat === "one") { YTP.seekTo(0, true); YTP.playVideo(); }
+  if (S.repeat === "one") { P.seek(0); P.play(); }
   else next(true);
 }
 function toggleShuffle() {
@@ -402,9 +526,9 @@ function updateNowPlaying() {
 /* Commandes de l'écran verrouillé / Centre de contrôle */
 if ("mediaSession" in navigator) {
   const ms = navigator.mediaSession, h = (a, f) => { try { ms.setActionHandler(a, f); } catch {} };
-  h("play", () => YTP?.playVideo()); h("pause", () => YTP?.pauseVideo());
+  h("play", () => P.play()); h("pause", () => P.pause());
   h("nexttrack", () => next()); h("previoustrack", () => prev());
-  h("seekto", d => YTP?.seekTo(d.seekTime, true));
+  h("seekto", d => P.seek(d.seekTime));
 }
 
 /* ───────── Navigation ───────── */
@@ -661,14 +785,18 @@ function renderAccount(el) {
          ${HAS_CLIENT ? "" : `<div class="muted" style="font-size:13.5px">⚙️ Il faut d'abord coller ton Client ID dans <b>js/config.js</b> (voir le README).</div>`}`}
     </div>
 
-    <div class="tip glass">
-      <h3>🎧 Écouter écran verrouillé (iPhone)</h3>
-      <ol>
-        <li>Ouvre MewZiqq dans <b>Safari</b> et lance un son.</li>
-        <li>Verrouille ton iPhone : la musique se met en pause.</li>
-        <li>Allume l'écran (ou ouvre le Centre de contrôle) et appuie sur <b>▶︎</b>. La lecture reprend en arrière-plan.</li>
-      </ol>
-      <div class="muted" style="margin-top:8px;font-size:13.5px">Ça dépend de la version d'iOS, et ça marche mieux dans Safari que depuis l'icône sur l'écran d'accueil.</div>
+    <div class="tip glass" id="a-audio">
+      <h3>🎧 Serveur audio (écran verrouillé)</h3>
+      <div class="muted" style="margin-bottom:12px;font-size:14px">${audioOn() ? "Le son passe par ton serveur : la musique continue quand tu quittes l'appli ou verrouilles l'iPhone." : "Sans serveur audio, iOS coupe la musique dès que tu quittes l'appli. Voir le README pour l'installer."}</div>
+      <form id="a-audio-form" style="display:flex;flex-direction:column;gap:10px">
+        <input class="field" id="a-url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://mon-serveur…" value="${esc(audioCfg().url)}">
+        <input class="field" id="a-key" type="password" autocomplete="off" placeholder="Mot de passe du serveur" value="${esc(audioCfg().key)}">
+        <div class="btn-row">
+          <button class="btn primary" type="submit">Enregistrer</button>
+          ${audioOn() ? `<button class="btn ghost" type="button" id="a-test">Tester</button>` : ""}
+        </div>
+        <div class="muted" id="a-status" style="font-size:13.5px"></div>
+      </form>
     </div>
 
     <div class="tip glass">
@@ -682,9 +810,32 @@ function renderAccount(el) {
   $("#a-login") && ($("#a-login").onclick = login);
   $("#a-logout") && ($("#a-logout").onclick = logout);
   $("#a-sync") && ($("#a-sync").onclick = async () => { try { await syncYouTube(); S.yt.items = {}; save(); toast("Playlists YouTube à jour ✨"); render(); } catch (e) { authFail(e); } });
+  $("#a-audio-form").onsubmit = async e => {
+    e.preventDefault();
+    let url = $("#a-url").value.trim().replace(/\/+$/, "");
+    if (url && !/^https?:\/\//i.test(url)) url = "https://" + url;
+    if (url.startsWith("http://") && !/^http:\/\/(localhost|127\.)/.test(url)) return toast("L'adresse doit commencer par https://");
+    const was = P.isPlaying(), pos = P.cur();
+    localStorage.setItem(AKEY, JSON.stringify({ url, key: $("#a-key").value }));
+    if (current()) { P.pause(); loadTrack(current(), was, pos); }
+    else engine = audioOn() ? "audio" : "yt";
+    if (!url) { toast("Serveur audio retiré"); return render(); }
+    render(); testAudio();
+  };
+  $("#a-test") && ($("#a-test").onclick = testAudio);
   $("#a-reset").onclick = () => sheetConfirm("Tout effacer ?", "Tes playlists MewZiqq, ta file d'attente et ta connexion seront supprimées de cet appareil.", "Tout effacer", () => {
     localStorage.removeItem(KEY); localStorage.removeItem(TKEY); location.reload();
   }, true);
+}
+
+async function testAudio() {
+  const st = $("#a-status"); if (!st) return;
+  st.textContent = "Test en cours…";
+  try {
+    const r = await fetch(audioCfg().url + "/health?k=" + encodeURIComponent(audioCfg().key), { cache: "no-store" });
+    const j = await r.json();
+    st.textContent = j.app !== "mewziqq-audio" ? "❌ Ce n'est pas un serveur MewZiqq" : j.auth ? "✅ Serveur audio connecté" : "❌ Mauvais mot de passe";
+  } catch { st.textContent = "❌ Serveur injoignable (allumé ? bonne adresse ?)"; }
 }
 
 /* ───────── Feuilles / menus ───────── */
@@ -797,17 +948,18 @@ function bindPlayer() {
     videoMode = !videoMode;
     $("#art-wrap").classList.toggle("video", videoMode);
     $("#c-video").classList.toggle("on", videoMode);
+    syncClip();
   };
   const seek = $("#seek");
   seek.oninput = () => {
     seeking = true;
-    const dur = YTP?.getDuration?.() || 0;
+    const dur = P.dur();
     seek.style.setProperty("--p", seek.value / 10 + "%");
     $("#t-cur").textContent = fmt(dur * seek.value / 1000);
   };
   seek.onchange = () => {
-    const dur = YTP?.getDuration?.() || 0;
-    if (dur) YTP.seekTo(dur * seek.value / 1000, true);
+    const dur = P.dur();
+    if (dur) P.seek(dur * seek.value / 1000);
     seeking = false;
   };
   /* Glisser vers le bas pour fermer */
@@ -836,7 +988,7 @@ async function init() {
   $$(".tab").forEach(b => b.onclick = () => setTab(b.dataset.tab));
   bindPlayer();
   updateModes();
-  if (current()) updateNowPlaying();
+  if (current()) { updateNowPlaying(); loadTrack(current(), false, S.pos || 0); }
   render();
 
   if (handleRedirect()) {

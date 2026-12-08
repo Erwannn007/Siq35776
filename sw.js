@@ -1,5 +1,5 @@
 // MewZiqq : met l'appli en cache pour qu'elle s'ouvre instantanément
-const CACHE = "mewziqq-v2";
+const CACHE = "mewziqq-v3";
 const SHELL = ["./", "index.html", "css/style.css", "js/app.js", "js/config.js", "manifest.webmanifest",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 

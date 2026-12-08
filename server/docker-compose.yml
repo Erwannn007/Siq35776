@@ -1,0 +1,19 @@
+# Lance le serveur audio + un tunnel Cloudflare gratuit (adresse https publique).
+#   1. Copie .env.example en .env et choisis ton mot de passe
+#   2. docker compose up -d
+#   3. docker compose logs tunnel   → copie l'adresse https://….trycloudflare.com
+services:
+  audio:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./cache:/data
+      # - ./cookies.txt:/cookies.txt:ro   ← seulement si tu utilises des cookies
+    ports:
+      - "8080:8080"
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://audio:8080
+    depends_on: [audio]

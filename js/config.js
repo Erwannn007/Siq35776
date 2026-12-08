@@ -8,5 +8,11 @@ window.MEWZIQQ_CONFIG = {
 
   // Optionnel : une clé d'API YouTube pour pouvoir chercher
   // même quand tu n'es pas connecté·e. Laisse vide sinon.
-  apiKey: ""
+  apiKey: "",
+
+  // Optionnel : ton serveur audio perso (voir le README, « Musique en arrière-plan »).
+  // Tu peux aussi le régler directement dans l'appli : Compte → Serveur audio.
+  // ⚠️ Ne mets pas le mot de passe ici si ton dépôt GitHub est public.
+  audioServer: "",
+  audioKey: ""
 };
